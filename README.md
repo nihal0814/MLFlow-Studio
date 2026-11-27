@@ -1,6 +1,6 @@
 # MLFlow Studio
 
-MLFlow Studio is an end-to-end machine learning workbench for exploring tabular CSV datasets, preparing features, comparing classification or regression models, tuning a selected model, and generating predictions through a React interface.
+MLFlow Studio is an end-to-end machine learning workbench for exploring tabular CSV datasets, training supervised classification or regression models, and running unsupervised K-means clustering through a React interface.
 
 > **Note:** This project is named MLFlow Studio, but it does not currently integrate with the MLflow tracking server or client package. Trained pipelines are saved locally with Joblib.
 
@@ -16,6 +16,8 @@ MLFlow Studio is an end-to-end machine learning workbench for exploring tabular 
 - Automatically select features with L1 Logistic Regression or Lasso
 - Split data into training and test sets with optional class stratification
 - Train and compare multiple classification or regression models
+- Run K-means clustering without selecting a target column
+- Exclude identifier or label columns from clustering and inspect cluster sizes, assignments, and silhouette score
 - Evaluate models with task-specific metrics
 - Tune supported models with randomized 3-fold cross-validation
 - Enter feature values manually and generate predictions
@@ -39,6 +41,12 @@ MLFlow Studio is an end-to-end machine learning workbench for exploring tabular 
 - Support Vector Regression
 - Random Forest Regressor
 - Gradient Boosting Regressor
+
+### Unsupervised learning
+
+- K-means clustering with configurable cluster count
+- Numeric imputation, standardization, and categorical one-hot encoding
+- Cluster-size summaries, row assignments, inertia, and silhouette score
 
 ## Evaluation metrics
 
@@ -133,6 +141,7 @@ MLFlow-Studio/
 | `POST` | `/api/preprocess` | Configure and preprocess the dataset |
 | `GET` | `/api/features/preview` | Preview derived features |
 | `POST` | `/api/train` | Train and compare candidate models |
+| `POST` | `/api/cluster` | Run K-means clustering without a target column |
 | `POST` | `/api/tune` | Tune a selected model |
 | `POST` | `/api/predict` | Generate a prediction |
 | `GET` | `/api/model/download` | Download the saved pipeline |
@@ -211,13 +220,10 @@ You can download the Kaggle **Credit Card Fraud Detection** dataset and upload `
 
 1. Upload a CSV or load the demo dataset
 2. Select a target column
-3. Choose classification or regression
-4. Configure preprocessing and run it
-5. Preview the generated features
-6. Train and compare candidate models
-7. Tune a selected model
-8. Review evaluation results
-9. Enter values or download the trained pipeline
+3. Choose a learning workflow:
+   - **Supervised:** select a target, choose classification or regression, preprocess, train and evaluate candidate models, then optionally tune and predict
+   - **Unsupervised:** open K-Means clustering, choose the cluster count, and optionally exclude identifier or label columns
+4. Review model metrics or cluster assignments and sizes
 
 ## Important notes
 
