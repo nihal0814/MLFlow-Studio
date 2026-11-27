@@ -23,6 +23,14 @@ const stages = [
   { id: 'predict', step: '07', name: 'Inference', icon: Rocket, desc: 'Single-sample prediction testbench & pipeline export' },
 ]
 
+const clusterStage = {
+  id: 'cluster',
+  step: 'U1',
+  name: 'K-Means Clustering',
+  icon: Layers3,
+  desc: 'Discover groups in your data without a target label',
+}
+
 const fmt = (n, digits = 3) => n == null || Number.isNaN(Number(n)) ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: digits })
 const pct = n => n == null ? '—' : `${(Number(n) * 100).toFixed(1)}%`
 
@@ -237,6 +245,9 @@ export default function App() {
   const [prediction, setPrediction] = useState(null)
   const [testSize, setTestSize] = useState('0.2')
   const [fileName, setFileName] = useState('')
+  const [clusterCount, setClusterCount] = useState('3')
+  const [excludedClusterColumns, setExcludedClusterColumns] = useState([])
+  const [clusterResult, setClusterResult] = useState(null)
 
   // Table search & pagination state
   const [tableSearch, setTableSearch] = useState('')
@@ -287,6 +298,8 @@ export default function App() {
     setTuneResult(null)
     setPrediction(null)
     setFeaturePreview(null)
+    setClusterResult(null)
+    setExcludedClusterColumns([])
     setFileName('synthetic_demo.csv')
     setNotice(result.warning || result.message)
     setActive('overview')
@@ -308,6 +321,8 @@ export default function App() {
       setTuneResult(null)
       setPrediction(null)
       setFeaturePreview(null)
+      setClusterResult(null)
+      setExcludedClusterColumns([])
       setNotice(result.message)
       setActive('overview')
     })
@@ -344,6 +359,22 @@ export default function App() {
     setPrediction(null)
     setNotice(`Training complete. Selected baseline model: ${result.best_model}`)
     setActive('evaluate')
+  })
+
+  const doCluster = () => runAction('cluster', async () => {
+    const result = await call('/api/cluster', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        n_clusters: Number(clusterCount),
+        exclude_columns: excludedClusterColumns,
+        imputation,
+        drop_duplicates: dropDuplicates,
+        random_state: 42,
+      })
+    })
+    setClusterResult(result)
+    setNotice(`K-Means found ${result.n_clusters} clusters across ${result.rows.toLocaleString()} rows.`)
   })
 
   const doTune = () => runAction('tune', async () => {
@@ -426,11 +457,12 @@ export default function App() {
     if (id === 'evaluate') return !!trainResult
     if (id === 'tune') return !!trainResult
     if (id === 'predict') return !!trainResult
+    if (id === 'cluster') return !!summary
     return false
   }
 
   const go = id => {
-    if (['preprocess', 'features', 'train', 'evaluate', 'tune', 'predict'].includes(id) && !summary) {
+    if (['preprocess', 'features', 'train', 'evaluate', 'tune', 'predict', 'cluster'].includes(id) && !summary) {
       setError('Load or upload a dataset first to begin.')
       setActive('overview')
       return
@@ -452,6 +484,7 @@ export default function App() {
   const currentStageIndex = stages.findIndex(s => s.id === active)
   const prevStage = currentStageIndex > 0 ? stages[currentStageIndex - 1] : null
   const nextStage = currentStageIndex < stages.length - 1 ? stages[currentStageIndex + 1] : null
+  const activeStage = active === 'cluster' ? clusterStage : stages.find(s => s.id === active)
 
   return (
     <div className="app-shell">
@@ -506,6 +539,22 @@ export default function App() {
               </button>
             )
           })}
+          {!sidebarCollapsed && <div className="nav-label" style={{ marginTop: 16 }}>Unsupervised Learning</div>}
+          <button
+            className={`nav-item ${active === 'cluster' ? 'active' : ''}`}
+            onClick={() => go('cluster')}
+            title={sidebarCollapsed ? clusterStage.name : undefined}
+          >
+            <span className="nav-item-icon"><Layers3 size={16} /></span>
+            {!sidebarCollapsed && (
+              <>
+                <span className="nav-item-label">{clusterStage.name}</span>
+                <span className="nav-item-badge">
+                  {clusterResult ? <Check size={13} /> : (!summary ? <Lock size={12} style={{ color: '#52525e' }} /> : null)}
+                </span>
+              </>
+            )}
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -529,8 +578,8 @@ export default function App() {
             <div className="breadcrumb-trail">
               <span>Workbench</span>
               <ChevronRight size={13} />
-              <span className="breadcrumb-stage-badge">STAGE {stages.find(s => s.id === active)?.step}</span>
-              <span className="breadcrumb-stage">{stages.find(s => s.id === active)?.name}</span>
+              <span className="breadcrumb-stage-badge">{active === 'cluster' ? 'UNSUPERVISED' : `STAGE ${activeStage?.step}`}</span>
+              <span className="breadcrumb-stage">{activeStage?.name}</span>
             </div>
           </div>
           <div className="topbar-right">
@@ -588,13 +637,13 @@ export default function App() {
           <div className="stage-hero">
             <div>
               <div className="stage-hero-meta">
-                <span>Stage {stages.find(s => s.id === active)?.step} of 07</span>
+                <span>{active === 'cluster' ? 'Independent learning workflow' : `Stage ${activeStage?.step} of 07`}</span>
               </div>
               <h1 className="stage-hero-title">
-                {stages.find(s => s.id === active)?.name}
+                {activeStage?.name}
               </h1>
               <p className="stage-hero-desc">
-                {stages.find(s => s.id === active)?.desc}
+                {activeStage?.desc}
               </p>
             </div>
             <div className="stage-hero-actions">
@@ -639,7 +688,8 @@ export default function App() {
                   preprocess: 'Fitting imputer and encoders on training partition...',
                   train: 'Training candidate algorithms with stratified cross-validation...',
                   tune: 'Running RandomizedSearchCV parameter exploration...',
-                  predict: 'Computing model pipeline prediction...'
+                  predict: 'Computing model pipeline prediction...',
+                  cluster: 'Preprocessing features and finding K-Means clusters...'
                 })[busy] || 'Processing request...'}
               </span>
             </div>
@@ -732,6 +782,29 @@ export default function App() {
                       icon={Table2}
                     />
                   </div>
+
+                  <Panel title="Choose a Learning Workflow" subtitle="Supervised learning predicts a known target; unsupervised learning groups records without labels.">
+                    <div className="two-col">
+                      <div className="feature-card">
+                        <BrainCircuit size={18} style={{ color: '#d4af37', marginBottom: 8 }} />
+                        <h3>Supervised Learning</h3>
+                        <p>Choose classification or regression, select a target column, then train and evaluate predictive models.</p>
+                        <button className="btn btn-primary" onClick={() => go('preprocess')} style={{ marginTop: 14 }}>
+                          <span>Set up supervised workflow</span>
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
+                      <div className="feature-card">
+                        <Layers3 size={18} style={{ color: '#d4af37', marginBottom: 8 }} />
+                        <h3>Unsupervised Learning · K-Means</h3>
+                        <p>Group records by feature similarity without choosing a target. Exclude ID or label columns before clustering.</p>
+                        <button className="btn btn-secondary" onClick={() => go('cluster')} style={{ marginTop: 14 }}>
+                          <span>Open K-Means clustering</span>
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </Panel>
 
                   <div className="two-col">
                     <Panel title="Dataset Profile" subtitle="Column data types and target setup">
@@ -1510,8 +1583,159 @@ export default function App() {
                 </div>
               )}
 
+              {active === 'cluster' && (
+                <div style={{ display: 'grid', gap: 16 }}>
+                  <div className="two-col">
+                    <Panel title="K-Means Configuration" subtitle="No target column is required; clustering uses the selected input features.">
+                      <div className="form-stack">
+                        <div className="form-group">
+                          <label>Number of Clusters (K)</label>
+                          <input
+                            type="number"
+                            min="2"
+                            max={Math.min(20, Math.max(2, summary.rows - 1))}
+                            value={clusterCount}
+                            onChange={e => setClusterCount(e.target.value)}
+                          />
+                          <small>Choose between 2 and 20 clusters, and fewer clusters than dataset rows.</small>
+                        </div>
+                        <div className="form-group">
+                          <label>Columns to Exclude</label>
+                          <small>Exclude IDs, known labels, or fields that should not influence similarity.</small>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 8 }}>
+                            {columns.map(column => (
+                              <label className="checkbox-toggle" key={column}>
+                                <input
+                                  type="checkbox"
+                                  checked={excludedClusterColumns.includes(column)}
+                                  onChange={e => setExcludedClusterColumns(current => (
+                                    e.target.checked
+                                      ? [...current, column]
+                                      : current.filter(item => item !== column)
+                                  ))}
+                                />
+                                <span>{column}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <label className="checkbox-toggle">
+                          <input
+                            type="checkbox"
+                            checked={dropDuplicates}
+                            onChange={e => setDropDuplicates(e.target.checked)}
+                          />
+                          <span>Remove exact duplicate rows</span>
+                        </label>
+                        <div className="form-group">
+                          <label>Numeric Missing-Value Strategy</label>
+                          <select value={imputation} onChange={e => setImputation(e.target.value)}>
+                            <option value="median">Median</option>
+                            <option value="mean">Mean</option>
+                          </select>
+                        </div>
+                        <button className="btn btn-primary" onClick={doCluster} disabled={!!busy}>
+                          <Play size={14} />
+                          <span>Run K-Means Clustering</span>
+                        </button>
+                      </div>
+                    </Panel>
+
+                    <Panel title="How K-Means Works" subtitle="An unsupervised learning algorithm">
+                      <div className="process-list">
+                        <div className="process-item">
+                          <div className="process-icon"><Check size={13} /></div>
+                          <div className="process-text">
+                            <strong>Prepare mixed feature types</strong>
+                            <p>Missing values are imputed, numeric columns standardized, and categorical columns one-hot encoded.</p>
+                          </div>
+                        </div>
+                        <div className="process-item">
+                          <div className="process-icon"><Check size={13} /></div>
+                          <div className="process-text">
+                            <strong>Assign similar records</strong>
+                            <p>K-Means groups records by distance to their nearest cluster center. Cluster numbers are arbitrary identifiers, not labels.</p>
+                          </div>
+                        </div>
+                        <div className="process-item">
+                          <div className="process-icon"><Check size={13} /></div>
+                          <div className="process-text">
+                            <strong>Review cluster quality</strong>
+                            <p>Silhouette score summarizes separation and cohesion; higher values indicate better-separated clusters.</p>
+                          </div>
+                        </div>
+                      </div>
+                    </Panel>
+                  </div>
+
+                  {clusterResult && (
+                    <>
+                      <div className="metric-grid">
+                        <MetricCard label="Clusters (K)" value={clusterResult.n_clusters} icon={Layers3} />
+                        <MetricCard label="Rows Clustered" value={fmt(clusterResult.rows, 0)} icon={Database} />
+                        <MetricCard label="Silhouette Score" value={fmt(clusterResult.silhouette_score)} sub="Higher generally indicates clearer groups" icon={Gauge} />
+                        <MetricCard label="Inertia" value={fmt(clusterResult.inertia)} sub="Within-cluster squared distance" icon={Activity} />
+                      </div>
+
+                      <div className="two-col">
+                        <Panel title="Cluster Sizes" subtitle="Records assigned to each cluster">
+                          <div className="table-scroll">
+                            <table>
+                              <thead>
+                                <tr><th>Cluster</th><th>Rows</th><th>Share</th></tr>
+                              </thead>
+                              <tbody>
+                                {clusterResult.cluster_counts.map(item => (
+                                  <tr key={item.cluster}>
+                                    <td><strong>Cluster {item.cluster}</strong></td>
+                                    <td>{fmt(item.rows, 0)}</td>
+                                    <td>{pct(item.percentage)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </Panel>
+                        <Panel title="Cluster Interpretation" subtitle="Use domain knowledge to understand the groups">
+                          <div className="callout">
+                            <Activity size={16} />
+                            <div>
+                              <strong>Cluster IDs are not predictions</strong>
+                              <span>K-Means discovers patterns from the chosen features. Compare cluster profiles and validate them against your use case; the algorithm does not know the meaning of each group.</span>
+                            </div>
+                          </div>
+                        </Panel>
+                      </div>
+
+                      <Panel title="Assigned Records Preview" subtitle="Sample input records with their discovered cluster">
+                        <div className="table-scroll">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>#</th>
+                                {clusterResult.preview.columns.map(column => <th key={column}>{column}</th>)}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {clusterResult.preview.rows.map((row, index) => (
+                                <tr key={index}>
+                                  <td>{index + 1}</td>
+                                  {clusterResult.preview.columns.map(column => (
+                                    <td key={column}>{row[column] == null ? '—' : String(row[column]).slice(0, 36)}</td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </Panel>
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* ── Guided Bottom Stepper Bar ──────────────────────── */}
-              <div className="pipeline-nav-bar">
+              {active !== 'cluster' && <div className="pipeline-nav-bar">
                 <div className="pipeline-nav-left">
                   {prevStage && (
                     <button
@@ -1535,7 +1759,7 @@ export default function App() {
                     </button>
                   )}
                 </div>
-              </div>
+              </div>}
             </>
           )}
 

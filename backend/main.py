@@ -9,7 +9,7 @@ import traceback
 from ml_pipeline import (
     STATE, set_dataset, dataset_summary, make_demo_dataset,
     preprocess_dataset, feature_engineering_preview, train_models, tune_model, predict_one,
-    model_artifact_path
+    model_artifact_path, cluster_dataset
 )
 
 app = FastAPI(
@@ -45,6 +45,13 @@ class TuneRequest(BaseModel):
 
 class PredictRequest(BaseModel):
     values: dict
+
+class ClusterRequest(BaseModel):
+    n_clusters: int = Field(default=3, ge=2, le=20)
+    random_state: int = 42
+    exclude_columns: list[str] = Field(default_factory=list)
+    imputation: str = "median"
+    drop_duplicates: bool = True
 
 @app.get("/")
 def root():
@@ -105,6 +112,19 @@ def features_preview():
 def train(request: TrainRequest):
     try:
         return train_models(request.test_size, request.random_state)
+    except Exception as e:
+        raise handle_error(e)
+
+@app.post("/api/cluster")
+def cluster(request: ClusterRequest):
+    try:
+        return cluster_dataset(
+            request.n_clusters,
+            request.random_state,
+            request.exclude_columns,
+            request.imputation,
+            request.drop_duplicates,
+        )
     except Exception as e:
         raise handle_error(e)
 

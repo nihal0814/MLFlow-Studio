@@ -30,6 +30,8 @@ from sklearn.ensemble import (
     GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor,
 )
 from sklearn.base import clone
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
 from xgboost import XGBClassifier
 
 UPLOAD_DIR = Path(__file__).parent / "uploads"
@@ -204,13 +206,14 @@ def feature_engineering_preview(limit=12):
         "preview": dataframe_preview(engineered, limit),
     }
 
-def _build_preprocessor(X: pd.DataFrame):
+def _build_preprocessor(X: pd.DataFrame, imputation: str | None = None):
     numeric_cols = list(X.select_dtypes(include=np.number).columns)
     categorical_cols = [c for c in X.columns if c not in numeric_cols]
+    imputation = imputation or STATE.get("imputation", "median")
     transformers = []
     if numeric_cols:
         numeric_pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy=STATE.get("imputation", "median"), add_indicator=True)),
+            ("imputer", SimpleImputer(strategy=imputation, add_indicator=True)),
             ("scaler", StandardScaler()),
         ])
         transformers.append(("numeric", numeric_pipe, numeric_cols))
@@ -221,6 +224,79 @@ def _build_preprocessor(X: pd.DataFrame):
         ])
         transformers.append(("categorical", categorical_pipe, categorical_cols))
     return ColumnTransformer(transformers=transformers, remainder="drop")
+
+def cluster_dataset(
+    n_clusters: int = 3,
+    random_state: int = 42,
+    exclude_columns: list[str] | None = None,
+    imputation: str = "median",
+    drop_duplicates: bool = True,
+):
+    df = STATE["raw_df"]
+    if df is None:
+        raise ValueError("Upload a dataset or load the demo dataset first.")
+    if n_clusters < 2:
+        raise ValueError("K-means requires at least 2 clusters.")
+    if imputation not in {"median", "mean"}:
+        raise ValueError("Imputation must be median or mean.")
+
+    excluded = set(exclude_columns or [])
+    unknown_columns = excluded.difference(df.columns)
+    if unknown_columns:
+        raise ValueError(f"Unknown excluded columns: {', '.join(sorted(unknown_columns))}.")
+    feature_columns = [column for column in df.columns if column not in excluded]
+    if not feature_columns:
+        raise ValueError("Select at least one feature column for clustering.")
+
+    work = df.drop_duplicates().copy() if drop_duplicates else df.copy()
+    if len(work) < 2:
+        raise ValueError("At least 2 rows are required for clustering.")
+    if n_clusters >= len(work):
+        raise ValueError("The number of clusters must be smaller than the number of rows.")
+
+    X = engineer_features(work[feature_columns])
+    if X.shape[1] == 0:
+        raise ValueError("No usable feature columns remain.")
+    preprocessor = _build_preprocessor(X, imputation=imputation)
+    transformed = preprocessor.fit_transform(X)
+    if transformed.shape[1] == 0:
+        raise ValueError("The selected columns contain no usable values for clustering.")
+
+    model = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=10)
+    labels = model.fit_predict(transformed)
+    unique_labels, counts = np.unique(labels, return_counts=True)
+    silhouette = None
+    if 1 < len(unique_labels) < len(labels):
+        silhouette = float(silhouette_score(
+            transformed,
+            labels,
+            sample_size=min(5000, len(labels)),
+            random_state=random_state,
+        ))
+
+    preview = work[feature_columns].head(12).copy()
+    preview["cluster"] = labels[:len(preview)]
+    preview = preview.replace({np.nan: None})
+    return {
+        "model": "K-Means",
+        "n_clusters": int(n_clusters),
+        "rows": int(len(work)),
+        "feature_count": int(len(feature_columns)),
+        "inertia": float(model.inertia_),
+        "silhouette_score": silhouette,
+        "cluster_counts": [
+            {
+                "cluster": int(cluster),
+                "rows": int(count),
+                "percentage": float(count / len(labels)),
+            }
+            for cluster, count in zip(unique_labels, counts)
+        ],
+        "preview": {
+            "columns": list(preview.columns),
+            "rows": preview.to_dict(orient="records"),
+        },
+    }
 
 def _model_candidates(task):
     if task == "classification":
